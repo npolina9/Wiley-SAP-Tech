@@ -1,0 +1,168 @@
+name: Change Tracking and Documentation
+
+on:
+  pull_request:
+    types: [closed]
+  issues:
+    types: [closed]
+
+jobs:
+  update-changelog:
+    runs-on: ubuntu-latest
+    if: |
+      (github.event.pull_request.merged == true && 
+       contains(github.event.pull_request.labels.*.name, 'change-implementation')) ||
+      (github.event_name == 'issues' && 
+       contains(github.event.issue.labels.*.name, 'change-request') && 
+       github.event.issue.state == 'closed')
+    
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      with:
+        token: ${{ secrets.GITHUB_TOKEN }}
+        fetch-depth: 0
+
+    - name: Update CHANGELOG.md
+      uses: actions/github-script@v6
+      with:
+        script: |
+          const fs = require('fs');
+          const path = './CHANGELOG.md';
+          
+          let event_data, title, category, impact;
+          
+          if (context.eventName === 'pull_request') {
+            event_data = context.payload.pull_request;
+            title = event_data.title;
+          } else {
+            event_data = context.payload.issue;
+            title = event_data.title;
+          }
+          
+          // Extract category from title or labels
+          const categoryMap = {
+            '[CONFIG]': '🔧 Configuration',
+            '[DEV]': '💻 Development', 
+            '[INTEGRATION]': '🔗 Integration',
+            '[SECURITY]': '🔒 Security',
+            '[PERFORMANCE]': '⚡ Performance',
+            '[DOCS]': '📚 Documentation'
+          };
+          
+          category = '📝 General';
+          for (const [prefix, cat] of Object.entries(categoryMap)) {
+            if (title.includes(prefix)) {
+              category = cat;
+              break;
+            }
+          }
+          
+          // Determine impact level from labels
+          impact = '🟢 Minor';
+          const labels = event_data.labels.map(l => l.name);
+          if (labels.includes('critical')) impact = '🔴 Critical';
+          else if (labels.includes('major')) impact = '🟡 Major';
+          else if (labels.includes('documentation')) impact = '🔵 Documentation';
+          
+          // Read current changelog
+          let changelog = fs.readFileSync(path, 'utf8');
+          
+          // Create new entry
+          const date = new Date().toISOString().split('T')[0];
+          const entry = `- ${title} [${impact}] [${category}] (#${event_data.number})`;
+          
+          // Find the Unreleased section and add entry
+          const unreleasedRegex = /## \[Unreleased\]([\s\S]*?)(?=## \[|$)/;
+          const match = changelog.match(unreleasedRegex);
+          
+          if (match) {
+            let unreleasedSection = match[1];
+            
+            // Determine which subsection to add to
+            let subsection = '### Added';
+            if (title.toLowerCase().includes('fix') || title.toLowerCase().includes('bug')) {
+              subsection = '### Fixed';
+            } else if (title.toLowerCase().includes('change') || title.toLowerCase().includes('update')) {
+              subsection = '### Changed';
+            } else if (title.toLowerCase().includes('security')) {
+              subsection = '### Security';
+            }
+            
+            if (unreleasedSection.includes(subsection)) {
+              // Add to existing subsection
+              const sectionRegex = new RegExp(`(${subsection.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\s\\S]*?)(?=###|$)`);
+              unreleasedSection = unreleasedSection.replace(sectionRegex, `$1${entry}\n`);
+            } else {
+              // Add new subsection
+              unreleasedSection = unreleasedSection.trim() + `\n\n${subsection}\n${entry}\n`;
+            }
+            
+            changelog = changelog.replace(unreleasedRegex, `## [Unreleased]${unreleasedSection}`);
+            fs.writeFileSync(path, changelog);
+            
+            console.log(`Added changelog entry: ${entry}`);
+          }
+
+    - name: Commit changelog update
+      run: |
+        git config --local user.email "action@github.com"
+        git config --local user.name "GitHub Action"
+        git add CHANGELOG.md
+        if git diff --staged --quiet; then
+          echo "No changelog changes to commit"
+        else
+          git commit -m "📝 Update CHANGELOG.md with #${{ github.event.number }}"
+          git push
+        fi
+
+  generate-change-report:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'issues' && github.event.issue.state == 'closed'
+    
+    steps:
+    - name: Generate Change Summary
+      uses: actions/github-script@v6
+      with:
+        script: |
+          const issue = context.payload.issue;
+          const body = issue.body || '';
+          
+          // Extract key information from the issue
+          const extractSection = (sectionTitle) => {
+            const regex = new RegExp(`${sectionTitle}([\\s\\S]*?)(?=##|$)`);
+            const match = body.match(regex);
+            return match ? match[1].trim() : 'Not specified';
+          };
+          
+          const changeDescription = extractSection('## 📋 Change Description');
+          const businessJustification = extractSection('## 🎯 Business Justification');
+          const impactLevel = body.includes('- [x]') ? 
+            body.match(/- \[x\] (.* -.*)/)?.[1] || 'Not specified' : 'Not specified';
+          
+          const report = `
+          ## 📊 Change Implementation Summary
+          
+          **Change Request:** #${issue.number} - ${issue.title}
+          **Status:** ${issue.state}
+          **Impact Level:** ${impactLevel}
+          **Completed Date:** ${new Date().toLocaleDateString()}
+          
+          ### Description
+          ${changeDescription}
+          
+          ### Business Justification  
+          ${businessJustification}
+          
+          ### Implementation Status
+          ✅ Change request completed and closed
+          
+          This change has been documented in the CHANGELOG.md file.
+          `;
+          
+          await github.rest.issues.createComment({
+            issue_number: issue.number,
+            owner: context.repo.owner,
+            repo: context.repo.repo,
+            body: report
+          });

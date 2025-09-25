@@ -1,0 +1,114 @@
+name: Change Request Validation
+
+on:
+  issues:
+    types: [opened, edited]
+
+jobs:
+  validate-change-request:
+    runs-on: ubuntu-latest
+    if: contains(github.event.issue.labels.*.name, 'change-request')
+    
+    steps:
+    - name: Check Change Request Template
+      uses: actions/github-script@v6
+      with:
+        script: |
+          const issue = context.payload.issue;
+          const body = issue.body || '';
+          
+          // Check for required sections
+          const requiredSections = [
+            '## 📋 Change Description',
+            '## 🎯 Business Justification', 
+            '## 🔧 Technical Details',
+            '## 📋 Implementation Plan',
+            '## 🧪 Testing Strategy',
+            '## 🔄 Rollback Plan'
+          ];
+          
+          const missingSections = requiredSections.filter(section => 
+            !body.includes(section)
+          );
+          
+          if (missingSections.length > 0) {
+            const comment = `
+          ## ⚠️ Change Request Incomplete
+          
+          The following required sections are missing from your change request:
+          ${missingSections.map(section => `- ${section}`).join('\n')}
+          
+          Please update your issue to include all required information.
+          
+          **Template Reference**: [Change Request Template](.github/ISSUE_TEMPLATE/change-request.md)
+          `;
+          
+            await github.rest.issues.createComment({
+              issue_number: issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: comment
+            });
+            
+            // Add label for incomplete requests
+            await github.rest.issues.addLabels({
+              issue_number: issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              labels: ['incomplete-template']
+            });
+          } else {
+            // Remove incomplete label if all sections present
+            try {
+              await github.rest.issues.removeLabel({
+                issue_number: issue.number,
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                name: 'incomplete-template'
+              });
+            } catch (error) {
+              // Label might not exist, ignore error
+            }
+            
+            // Add ready for review label
+            await github.rest.issues.addLabels({
+              issue_number: issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              labels: ['ready-for-review']
+            });
+          }
+
+    - name: Auto-assign based on category
+      uses: actions/github-script@v6
+      with:
+        script: |
+          const issue = context.payload.issue;
+          const body = issue.body || '';
+          
+          // Map categories to team assignments (update with actual team members)
+          const categoryAssignments = {
+            '🔧 Configuration': ['config-team'],
+            '💻 Development': ['dev-team'], 
+            '🔗 Integration': ['integration-team'],
+            '🔒 Security': ['security-team'],
+            '⚡ Performance': ['performance-team'],
+            '📚 Documentation': ['docs-team']
+          };
+          
+          // Check which category is selected
+          for (const [category, assignees] of Object.entries(categoryAssignments)) {
+            if (body.includes(`- [x] ${category}`)) {
+              // Note: GitHub API assignees must be actual usernames
+              console.log(`Would assign to ${category} team: ${assignees.join(', ')}`);
+              
+              // Add category label
+              await github.rest.issues.addLabels({
+                issue_number: issue.number,
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                labels: [category.split(' ')[1].toLowerCase()]
+              });
+              break;
+            }
+          }

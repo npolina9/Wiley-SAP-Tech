@@ -1,0 +1,76 @@
+name: Repository Labels Setup
+
+on:
+  workflow_dispatch:
+  
+jobs:
+  setup-labels:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Create and update labels
+      uses: actions/github-script@v6
+      with:
+        script: |
+          const labels = [
+            // Priority Labels
+            { name: 'critical', color: 'B60205', description: 'Critical priority - immediate attention required' },
+            { name: 'major', color: 'D93F0B', description: 'Major priority - significant impact' },
+            { name: 'minor', color: 'FBD348', description: 'Minor priority - routine maintenance' },
+            
+            // Category Labels
+            { name: 'configuration', color: '1D76DB', description: 'SAP configuration changes' },
+            { name: 'development', color: '0E8A16', description: 'Custom development work' },
+            { name: 'integration', color: '5319E7', description: 'System integration changes' },
+            { name: 'security', color: 'D73A4A', description: 'Security-related changes' },
+            { name: 'performance', color: 'F9D0C4', description: 'Performance optimization' },
+            { name: 'documentation', color: '0075CA', description: 'Documentation updates' },
+            
+            // Process Labels  
+            { name: 'change-request', color: 'C2E0C6', description: 'Change request issue' },
+            { name: 'change-implementation', color: 'BFD4F2', description: 'Implementing approved change' },
+            { name: 'needs-triage', color: 'EDEDED', description: 'Needs initial review and categorization' },
+            { name: 'ready-for-review', color: 'C5DEF5', description: 'Ready for technical review' },
+            { name: 'approved', color: '0E8A16', description: 'Change approved for implementation' },
+            { name: 'in-progress', color: 'FBCA04', description: 'Currently being worked on' },
+            { name: 'testing', color: 'D4C5F9', description: 'In testing phase' },
+            { name: 'deployed', color: '1D76DB', description: 'Deployed to production' },
+            
+            // Quality Labels
+            { name: 'incomplete-template', color: 'E99695', description: 'Issue template not properly completed' },
+            { name: 'needs-documentation', color: 'F9D0C4', description: 'Requires additional documentation' },
+            { name: 'rollback', color: 'B60205', description: 'Rollback required' },
+            
+            // Type Labels
+            { name: 'bug', color: 'D73A4A', description: 'Something isn\'t working' },
+            { name: 'enhancement', color: 'A2EEEF', description: 'New feature or request' },
+            { name: 'question', color: 'D876E3', description: 'Further information is requested' }
+          ];
+          
+          for (const label of labels) {
+            try {
+              // Try to update existing label
+              await github.rest.issues.updateLabel({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                name: label.name,
+                color: label.color,
+                description: label.description
+              });
+              console.log(`Updated label: ${label.name}`);
+            } catch (error) {
+              if (error.status === 404) {
+                // Label doesn't exist, create it
+                await github.rest.issues.createLabel({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  name: label.name,
+                  color: label.color,
+                  description: label.description
+                });
+                console.log(`Created label: ${label.name}`);
+              } else {
+                console.error(`Error with label ${label.name}:`, error.message);
+              }
+            }
+          }
